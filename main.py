@@ -4,7 +4,12 @@ from langchain.schema import HumanMessage, AIMessage
 import speech_recognition as sr
 import base64
 import preprocessor as pre  # Make sure your module has these functions
-
+from audio_recorder_streamlit import audio_recorder
+import tempfile
+from openai import OpenAI
+import os
+# import whisper  # or your preferred ASR model
+client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 # --- Page Config ---
 st.set_page_config(page_title="🎤 Voice Chat UI", layout="centered")
 st.title("🎤 Voice Chat UI")
@@ -40,18 +45,11 @@ with col1:
                     memory=st.session_state.memory
                 )
 
-                # Ensure response is a string
-                # if isinstance(response, list):
-                #     response_text = response[0]
-                # else:
-                #     response_text = str(response)
-
                 # Update memory
                 st.session_state.memory.chat_memory.messages.append(HumanMessage(content=st.session_state.user_input))
                 st.session_state.memory.chat_memory.messages.append(AIMessage(content=response))
 
                 # Generate audio
-                # audio_bytes = pre.generate_audio_from_text(response)
                 audio_base64 = pre.generate_audio_from_text(response)
                 st.markdown(
                     f"""
@@ -65,15 +63,23 @@ with col1:
                 # Update conversation history
                 st.session_state.history.append({"sender": "AI", "message": response})
 
+
 # --- Mic button ---
 with col2:
-    if st.button("🎙️ Mic"):
-        recognizer = sr.Recognizer()
-        with sr.Microphone() as source:
-            recognizer.adjust_for_ambient_noise(source, duration=1)
-            st.info("Listening... Please speak into the microphone.")
-            audio_data = recognizer.listen(source, timeout=5, phrase_time_limit=10)
-            user_text = recognizer.recognize_google(audio_data)
+    audio_bytes = audio_recorder(text="Mic", recording_color="#ff4b4b", neutral_color="#6aa36f")
+    if audio_bytes:
+        # Save to a temporary WAV file
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".wav") as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+
+        # Transcribe using OpenAI Whisper
+        with open(tmp_path, "rb") as audio_file:
+            transcription = client.audio.transcriptions.create(
+                model="gpt-4o-mini-transcribe",  # fastest + accurate Whisper variant
+                file=audio_file
+            )
+            user_text = transcription.text
             st.session_state.user_input = user_text
             st.session_state.history.append({"sender": "Human", "message": user_text})
 
